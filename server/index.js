@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { loadLocalEnv } from "./env.js";
+import { getResearchLogPath } from "./logger.js";
 import { researchItem } from "./researchService.js";
 
 loadLocalEnv();
@@ -16,7 +17,14 @@ const server = createServer(async (request, response) => {
   }
 
   if (request.url === "/api/health" && request.method === "GET") {
-    sendJson(response, 200, { ok: true });
+    sendJson(response, 200, {
+      ok: true,
+      version: "research-logging-v1",
+      researchLogPath: getResearchLogPath(),
+      aiProvider: process.env.AI_PROVIDER || "ollama",
+      ollamaBaseUrl: process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434",
+      ollamaModel: process.env.OLLAMA_MODEL || "qwen2.5:14b"
+    });
     return;
   }
 

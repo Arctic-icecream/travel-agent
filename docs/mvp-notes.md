@@ -53,6 +53,7 @@
   "trace": {
     "searchProvider": "brave | duckduckgo",
     "searchStatus": "success | empty | failed",
+    "aiProvider": "ollama | openai | rules",
     "aiStatus": "success | missing_key | failed",
     "resultMode": "ai | search_rules"
   }

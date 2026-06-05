@@ -39,7 +39,8 @@ export interface ResearchTrace {
   searchProvider: string;
   searchStatus: "success" | "empty" | "failed";
   searchMessage: string;
-  aiStatus: "success" | "missing_key" | "failed" | "empty" | "invalid" | "invalid_json";
+  aiProvider?: "ollama" | "openai" | "rules";
+  aiStatus: "success" | "missing_key" | "failed" | "empty" | "invalid" | "invalid_json" | "disabled";
   aiModel: string;
   resultMode: "ai" | "search_rules";
 }

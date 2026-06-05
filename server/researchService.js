@@ -33,13 +33,14 @@ export async function researchItem(input) {
   const query = buildSearchQuery(itemName, itemText);
   const searchResult = await searchWeb(query);
   const evidence = searchResult.evidence;
-  const aiResult = await summarizeWithOpenAI({ itemName, itemText, travelerStyle, query, evidence });
+  const aiResult = await summarizeWithAi({ itemName, itemText, travelerStyle, query, evidence });
   const trace = {
     requestId,
     generatedAt: new Date().toISOString(),
     searchProvider: searchResult.provider,
     searchStatus: searchResult.status,
     searchMessage: searchResult.message,
+    aiProvider: aiResult.provider,
     aiStatus: aiResult.status,
     aiModel: aiResult.model,
     resultMode: aiResult.decision ? "ai" : "search_rules"
@@ -47,7 +48,10 @@ export async function researchItem(input) {
 
   logResearchTrace({ itemName, query, trace, evidenceCount: evidence.length });
 
-  const decision = aiResult.decision || summarizeWithRules({ itemName, itemText, travelerStyle, query, evidence });
+  const decision = constrainDecisionByEvidence(
+    aiResult.decision || summarizeWithRules({ itemName, itemText, travelerStyle, query, evidence }),
+    evidence
+  );
 
   return {
     ...decision,
@@ -184,10 +188,85 @@ function decodeDuckDuckGoUrl(rawUrl) {
   }
 }
 
+async function summarizeWithAi(context) {
+  const provider = (process.env.AI_PROVIDER || "ollama").toLowerCase();
+  if (provider === "none" || provider === "rules") {
+    return {
+      provider: "rules",
+      status: "disabled",
+      model: "none",
+      decision: null
+    };
+  }
+
+  if (provider === "openai") {
+    return summarizeWithOpenAI(context);
+  }
+
+  return summarizeWithOllama(context);
+}
+
+async function summarizeWithOllama({ itemName, itemText, travelerStyle, query, evidence }) {
+  const provider = "ollama";
+  const model = process.env.OLLAMA_MODEL || "qwen2.5:14b";
+  const baseUrl = process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434";
+
+  try {
+    const response = await fetch(`${baseUrl.replace(/\/$/, "")}/api/chat`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model,
+        stream: false,
+        options: {
+          temperature: 0.2
+        },
+        messages: [
+          {
+            role: "system",
+            content:
+              "你是一个旅行决策助手。只基于用户输入和检索证据做轻量判断，不要编造未出现的信息。只输出 JSON，不要输出 markdown。"
+          },
+          {
+            role: "user",
+            content: buildSummaryPrompt({ itemName, itemText, travelerStyle, query, evidence })
+          }
+        ]
+      })
+    });
+
+    if (!response.ok) {
+      return {
+        provider,
+        status: "failed",
+        model,
+        message: `Ollama request failed: ${response.status}`,
+        decision: null
+      };
+    }
+
+    const data = await response.json();
+    const rawText = data.message?.content || data.response || "";
+    return parseAiDecision({ provider, model, rawText, itemName, travelerStyle });
+  } catch (error) {
+    return {
+      provider,
+      status: "failed",
+      model,
+      message: error instanceof Error ? error.message : "Ollama request failed.",
+      decision: null
+    };
+  }
+}
+
 async function summarizeWithOpenAI({ itemName, itemText, travelerStyle, query, evidence }) {
+  const provider = "openai";
   const model = process.env.OPENAI_MODEL || "gpt-4.1-mini";
   if (!process.env.OPENAI_API_KEY) {
     return {
+      provider,
       status: "missing_key",
       model,
       decision: null
@@ -239,6 +318,7 @@ async function summarizeWithOpenAI({ itemName, itemText, travelerStyle, query, e
 
     if (!response.ok) {
       return {
+        provider,
         status: "failed",
         model,
         decision: null
@@ -249,49 +329,107 @@ async function summarizeWithOpenAI({ itemName, itemText, travelerStyle, query, e
     const rawText = data.output_text || data.output?.flatMap((item) => item.content || []).map((part) => part.text || "").join("");
     if (!rawText) {
       return {
+        provider,
         status: "empty",
         model,
         decision: null
       };
     }
 
-    try {
-      const parsed = JSON.parse(rawText);
-      if (!["recommend", "optional", "skip"].includes(parsed.verdict)) {
-        return {
-          status: "invalid",
-          model,
-          decision: null
-        };
-      }
-      return {
-        status: "success",
-        model,
-        decision: {
-          name: parsed.name || itemName,
-          verdict: parsed.verdict,
-          verdictLabel: parsed.verdictLabel || verdictLabels[parsed.verdict],
-          reason: parsed.reason || "可选：信息还不够稳定，建议继续查证后决定。",
-          fit: parsed.fit || styleLabels[travelerStyle] || styleLabels.balanced,
-          caution: parsed.caution || "复核近期评价、价格和排队情况。",
-          nextStep: parsed.nextStep || "再看几条近期真实体验。"
-        }
-      };
-    } catch {
-      return {
-        status: "invalid_json",
-        model,
-        decision: null
-      };
-    }
+    return parseAiDecision({ provider, model, rawText, itemName, travelerStyle });
   } catch (error) {
     return {
+      provider,
       status: "failed",
       model,
       message: error instanceof Error ? error.message : "OpenAI request failed.",
       decision: null
     };
   }
+}
+
+function buildSummaryPrompt({ itemName, itemText, travelerStyle, query, evidence }) {
+  return JSON.stringify({
+    task: "基于用户输入和检索证据，给出轻量旅行决策。不要编造证据里没有的信息。",
+    evidencePolicy:
+      evidence.length === 0
+        ? "检索证据为空。只能基于用户输入做保守判断，reason/caution 必须明确外部证据不足，禁止说近期评价、大家反馈、口碑、好评或差评。"
+        : "可以基于 evidence 总结，但不能添加 evidence 中没有出现的信息。",
+    itemName,
+    itemText,
+    travelerStyle,
+    query,
+    evidence,
+    outputSchema: {
+      name: "string",
+      verdict: "recommend | optional | skip",
+      verdictLabel: "推荐 | 可选 | 不推荐",
+      reason: "一句话理由，最多 35 个中文字",
+      fit: "适合谁，最多 16 个中文字",
+      caution: "注意点，最多 28 个中文字",
+      nextStep: "下一步动作，最多 28 个中文字"
+    }
+  });
+}
+
+function parseAiDecision({ provider, model, rawText, itemName, travelerStyle }) {
+  const jsonText = extractJson(rawText);
+  if (!jsonText) {
+    return {
+      provider,
+      status: "invalid_json",
+      model,
+      decision: null
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(jsonText);
+    if (!["recommend", "optional", "skip"].includes(parsed.verdict)) {
+      return {
+        provider,
+        status: "invalid",
+        model,
+        decision: null
+      };
+    }
+
+    return {
+      provider,
+      status: "success",
+      model,
+      decision: {
+        name: parsed.name || itemName,
+        verdict: parsed.verdict,
+        verdictLabel: parsed.verdictLabel || verdictLabels[parsed.verdict],
+        reason: parsed.reason || "可选：信息还不够稳定，建议继续查证后决定。",
+        fit: parsed.fit || styleLabels[travelerStyle] || styleLabels.balanced,
+        caution: parsed.caution || "复核近期评价、价格和排队情况。",
+        nextStep: parsed.nextStep || "再看几条近期真实体验。"
+      }
+    };
+  } catch {
+    return {
+      provider,
+      status: "invalid_json",
+      model,
+      decision: null
+    };
+  }
+}
+
+function extractJson(rawText) {
+  const trimmed = String(rawText || "").trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) return trimmed;
+
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced?.[1]) return fenced[1].trim();
+
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start !== -1 && end > start) return trimmed.slice(start, end + 1);
+  return "";
 }
 
 function logResearchTrace({ itemName, query, trace, evidenceCount }) {
@@ -333,6 +471,16 @@ function summarizeWithRules({ itemName, itemText, travelerStyle, evidence }) {
     fit: styleLabels[travelerStyle] || styleLabels.balanced,
     caution: cautionFor(verdict, evidence.length),
     nextStep: nextStepFor(verdict)
+  };
+}
+
+function constrainDecisionByEvidence(decision, evidence) {
+  if (evidence.length > 0) return decision;
+
+  return {
+    ...decision,
+    reason: "外部证据不足，仅基于输入做保守判断。",
+    caution: "没有拿到外部证据，先补链接或关键词。"
   };
 }
 

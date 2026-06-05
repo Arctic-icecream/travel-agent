@@ -81,11 +81,14 @@ function sourceLabel(decision: Decision) {
   }
 
   if (decision.trace.resultMode === "ai") {
-    return `AI 总结，参考 ${evidenceCount} 条外部检索结果。`;
+    const provider = decision.trace.aiProvider === "ollama" ? "本地模型" : "AI";
+    return `${provider}总结，参考 ${evidenceCount} 条外部检索结果。`;
   }
 
   if (decision.trace.searchStatus === "failed") {
-    return "公开搜索失败，当前为规则兜底判断。";
+    return decision.trace.searchProvider === "client"
+      ? "没有连上后端，当前为前端本地兜底判断。"
+      : "公开搜索失败，当前为规则兜底判断。";
   }
 
   if (decision.trace.searchStatus === "empty") {

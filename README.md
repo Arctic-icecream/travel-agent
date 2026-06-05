@@ -40,6 +40,9 @@ npm.cmd run dev
 可选环境变量：
 
 ```bash
+AI_PROVIDER=ollama
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=qwen2.5:14b
 OPENAI_API_KEY=...
 OPENAI_MODEL=gpt-4.1-mini
 BRAVE_SEARCH_API_KEY=...
@@ -47,9 +50,26 @@ BRAVE_SEARCH_API_KEY=...
 
 可以复制 `.env.example` 为 `.env` 后填写。`.env` 不会被提交到 git。
 
+默认优先使用本地 Ollama 做总结和判断。联网检索仍会访问公开搜索；模型总结不会发给外部 AI API，除非你显式设置 `AI_PROVIDER=openai`。
+
 ## 查看日志
 
 每次项目深挖都会同时写入终端和 `logs/research.log`。
+
+先确认当前后端是不是新版：
+
+```bash
+Invoke-RestMethod http://127.0.0.1:8787/api/health
+```
+
+返回里应该包含：
+
+```json
+{
+  "version": "research-logging-v1",
+  "researchLogPath": "..."
+}
+```
 
 查看最近 20 条 research 日志：
 
