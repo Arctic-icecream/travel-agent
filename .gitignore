@@ -4,3 +4,4 @@ dist/
 vite.config.d.ts
 .env
 .env.local
+logs/

@@ -1,3 +1,5 @@
+import { writeResearchLog } from "./logger.js";
+
 const SEARCH_LIMIT = 5;
 
 const verdictLabels = {
@@ -293,15 +295,24 @@ async function summarizeWithOpenAI({ itemName, itemText, travelerStyle, query, e
 }
 
 function logResearchTrace({ itemName, query, trace, evidenceCount }) {
-  console.info(
-    JSON.stringify({
-      event: "research_item_completed",
-      itemName,
-      query,
-      evidenceCount,
-      ...trace
-    })
-  );
+  const entry = {
+    event: "research_item_completed",
+    itemName,
+    query,
+    evidenceCount,
+    ...trace
+  };
+
+  console.info(JSON.stringify(entry));
+  writeResearchLog(entry).catch((error) => {
+    console.error(
+      JSON.stringify({
+        event: "research_log_write_failed",
+        requestId: trace.requestId,
+        message: error instanceof Error ? error.message : "Unknown log write error"
+      })
+    );
+  });
 }
 
 function summarizeWithRules({ itemName, itemText, travelerStyle, evidence }) {

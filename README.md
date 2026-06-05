@@ -47,6 +47,29 @@ BRAVE_SEARCH_API_KEY=...
 
 可以复制 `.env.example` 为 `.env` 后填写。`.env` 不会被提交到 git。
 
+## 查看日志
+
+每次项目深挖都会同时写入终端和 `logs/research.log`。
+
+查看最近 20 条 research 日志：
+
+```bash
+npm.cmd run logs:research
+```
+
+查看最近 5 条：
+
+```bash
+npm.cmd run logs:research -- 5
+```
+
+日志文件采用 JSON Lines 格式，一行代表一次 research 请求，重点看：
+
+- `searchStatus`：公开搜索是否成功。
+- `aiStatus`：AI 总结是否成功，或者是否缺少 key。
+- `resultMode`：最终是 `ai` 还是 `search_rules`。
+- `evidenceCount`：参考了几条外部证据。
+
 ## 项目结构
 
 - `src/App.tsx`：应用状态和页面切换。
